@@ -3,37 +3,66 @@ name: Build DPAdmin APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Find Android project
+        id: project
+        shell: bash
+        run: |
+          set -e
+          PROJECT_DIR=""
+
+          if [ -f "settings.gradle" ] || [ -f "settings.gradle.kts" ]; then
+            PROJECT_DIR="$GITHUB_WORKSPACE"
+          else
+            ZIP_PATH=$(find . -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+
+            if [ -n "$ZIP_PATH" ]; then
+              mkdir -p "$RUNNER_TEMP/dpadmin"
+              unzip -q "$ZIP_PATH" -d "$RUNNER_TEMP/dpadmin"
+              PROJECT_DIR=$(find "$RUNNER_TEMP/dpadmin" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit | xargs -r dirname)
+            else
+              PROJECT_DIR=$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) -not -path "./.git/*" -print -quit | xargs -r dirname)
+              if [ -n "$PROJECT_DIR" ]; then
+                PROJECT_DIR="$(realpath "$PROJECT_DIR")"
+              fi
+            fi
+          fi
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Android Gradle project not found!"
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      - name: Unpack Android project
-        run: |
-          unzip -q DPAdmin-Android-Project.zip -d source
-          ls -la source
-
       - name: Build APK
-        working-directory: source
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon -p "${{ steps.project.outputs.project_dir }}" assembleDebug
 
-      - name: Verify APK
-        run: test -s source/app/build/outputs/apk/debug/app-debug.apk
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: DPAdmin-debug-APK
-          path: source/app/build/outputs/apk/debug/app-debug.apk
-          
+          name: DPAdmin-APK
+          path: ${{ steps.project.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
